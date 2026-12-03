@@ -1,4 +1,10 @@
-# Chrome extension 1.3.6
+# Chrome extension 1.3.7
+
+- Saved passwords no longer disappear after another device or an open web tab uploads an older vault. Vaults are merged instead of replaced.
+- A server timestamp ahead of this device no longer discards new saves.
+- The Save prompt keeps working when a site clears its login form after sign-in.
+
+## Chrome extension 1.3.6
 
 - When the vault is locked, the credential prompt offers to open ReWord for unlock. After unlock, the same prompt shows Save or Update for the pending login.
 - The login field stays focused while clicking the prompt, so the page's change event cannot replace the Save button mid-click.
@@ -31,17 +37,17 @@
 
 ## تحديث الإضافة
 
-1. نزّل [ReWord-Chrome-1.3.6.zip](https://github.com/reyad-dev/reword-by-reyad/releases/download/chrome-v1.3.6/ReWord-Chrome-1.3.6.zip) وفك الضغط.
+1. نزّل [ReWord-Chrome-1.3.7.zip](https://github.com/reyad-dev/reword-by-reyad/releases/download/chrome-v1.3.7/ReWord-Chrome-1.3.7.zip) وفك الضغط.
 2. استبدل الملفات داخل نفس مجلد الإضافة الذي حمّلته سابقًا. لا تحذف الإضافة من Chrome.
 3. افتح `chrome://extensions` واضغط زر إعادة التحميل ↻ على بطاقة ReWord.
-4. تأكد أن الإصدار أصبح `1.3.6`، ثم أعد تحميل صفحات المواقع المفتوحة.
+4. تأكد أن الإصدار أصبح `1.3.7`، ثم أعد تحميل صفحات المواقع المفتوحة.
 5. امسح الأخطاء القديمة من صفحة أخطاء الإضافة، ثم افتحها وجرّب إضافة حساب والملء التلقائي.
 
 للتثبيت لأول مرة: فعّل وضع المطوّر، ثم اختر **Load unpacked** وحدد المجلد الذي يحتوي على `manifest.json`.
 
 ## Validation
 
-- 32 automated regression tests run with `node --test extension/tests/autofill.test.cjs` and require `jsdom@26`.
+- 35 automated regression tests run with `node --test extension/tests/autofill.test.cjs` and require `jsdom@26`.
 - Chrome 156 headless: popup under strict CSP, quick-add focus, favicon error fallbacks, immediate shield alignment during page/container scrolling, clipping/reappearance and RTL. Run `node extension/tests/browser-check.cjs` (requires `playwright`, and Chrome at the Windows path specified in the script).
 - `node extension/tests/credential-storage.browser.cjs` loads the real extension in a temporary Chromium profile, clicks Save/Update, restarts the browser, and verifies encrypted storage, credential recovery, duplicate suppression and separate new accounts. Requires Playwright Chromium. Set `REWORD_EXTENSION_PATH` to validate an extracted release package.
 - Tests use synthetic credentials. Cloud sync and a live user vault require separate validation.

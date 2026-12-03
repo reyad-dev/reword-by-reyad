@@ -613,6 +613,11 @@
     const target = event.composedPath()[0];
     if (target?.tagName !== 'INPUT' || isInternal(target)) return;
     if (!isUsername(target) && target.type !== 'password' && !/password/.test(target.autocomplete)) return;
+    // Sites often empty the login form after signing in; that must not remove the Save prompt.
+    if (!target.value && saveHost) {
+      if (isUsername(target)) previousUsername = '';
+      return;
+    }
     // Invalidate the displayed consent while its underlying credentials are being edited.
     saveHost?.remove(); saveHost = null;
     lastCapture = '';

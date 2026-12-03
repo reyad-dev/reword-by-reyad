@@ -1,11 +1,15 @@
 package com.reword.app.network
 
 import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.reword.app.crypto.CryptoEngine
 import com.reword.app.crypto.SecureStorage
 import com.reword.app.model.SyncPayload
 import com.reword.app.model.Vault
 import com.reword.app.model.VaultResponse
+import com.reword.app.service.CredentialSaver
+import com.reword.app.service.VaultMerger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -56,6 +60,7 @@ class SyncRepository(private val storage: SecureStorage) {
                 .build()
 
             client.newCall(request).execute().use { response ->
+                if (response.code == 404) return@withContext Result.success(VaultResponse()) // nothing stored yet
                 if (!response.isSuccessful) {
                     val body = response.body?.string().orEmpty()
                     return@withContext Result.failure(Exception("HTTP ${response.code}: $body"))
@@ -70,7 +75,7 @@ class SyncRepository(private val storage: SecureStorage) {
     }
 
     /**
-     * Pushes the encrypted vault blob to Cloudflare Worker.
+     * Pushes the encrypted vault blob to Cloudflare Worker. false = the server has a newer vault (409).
      */
     suspend fun pushVault(
         syncId: String,
@@ -93,7 +98,7 @@ class SyncRepository(private val storage: SecureStorage) {
 
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful || response.code == 409) {
-                    Result.success(true)
+                    Result.success(response.isSuccessful)
                 } else {
                     val err = response.body?.string().orEmpty()
                     Result.failure(Exception("HTTP ${response.code}: $err"))
@@ -104,54 +109,56 @@ class SyncRepository(private val storage: SecureStorage) {
         }
     }
 
+    private data class Merged(val vault: Vault, val blob: String, val ts: Long, val upload: Boolean)
+
     /**
-     * Full sync: Pulls remote vault, decrypts, checks timestamp, updates local cache and session.
+     * Merges the cloud vault with the local one, stores the result and uploads it when the cloud lacks something.
+     * @param openSession false for background syncs, which must not reopen a vault the user has locked.
+     * @param replaceLocal the user connected to a different Sync ID, so the old local vault must not be mixed in.
      */
-    suspend fun sync(password: String): Result<Vault> = withContext(Dispatchers.Default) {
-        val syncId = storage.syncId ?: return@withContext Result.failure(Exception("Sync ID not set"))
-        val workerUrl = storage.workerUrl ?: return@withContext Result.failure(Exception("Worker URL not set"))
-
-        val pullResult = pullVault(syncId, workerUrl)
-        if (pullResult.isFailure) {
-            return@withContext Result.failure(pullResult.exceptionOrNull() ?: Exception("Sync failed"))
-        }
-
-        val remoteResp = pullResult.getOrThrow()
-        val localTs = storage.vaultTs
-
-        // If remote has newer data or local has no data
-        if (remoteResp.ts >= localTs || storage.vaultBlob == null) {
-            try {
-                val jsonString = CryptoEngine.decrypt(remoteResp.data, password)
-                val vault = gson.fromJson(jsonString, Vault::class.java)
-
-                storage.vaultBlob = remoteResp.data
-                storage.vaultTs = remoteResp.ts
-                SecureStorage.setSession(vault, password)
-                Result.success(vault)
-            } catch (e: Exception) {
-                Result.failure(Exception("فشل فك تشفير الخزينة. تأكد من كلمة المرور الرئيسية."))
-            }
-        } else {
-            // Local is newer -> push to remote
-            val localBlob = storage.vaultBlob
-            if (localBlob != null) {
-                pushVault(syncId, workerUrl, localBlob, localTs)
-            }
-            val active = SecureStorage.activeVault
-            if (active != null) {
-                Result.success(active)
-            } else {
-                try {
-                    val jsonString = CryptoEngine.decrypt(localBlob!!, password)
-                    val vault = gson.fromJson(jsonString, Vault::class.java)
-                    SecureStorage.setSession(vault, password)
-                    Result.success(vault)
-                } catch (e: Exception) {
-                    // Wrong master password must show an error, not crash the app.
-                    Result.failure(Exception("فشل فك تشفير الخزينة. تأكد من كلمة المرور الرئيسية."))
+    suspend fun sync(password: String, openSession: Boolean = true, replaceLocal: Boolean = false): Result<Vault> =
+        withContext(Dispatchers.Default) {
+            val syncId = storage.syncId ?: return@withContext Result.failure(Exception("Sync ID not set"))
+            val workerUrl = storage.workerUrl ?: return@withContext Result.failure(Exception("Worker URL not set"))
+            var vault: Vault? = null
+            for (attempt in 1..3) {
+                val remote = pullVault(syncId, workerUrl).getOrElse { return@withContext Result.failure(it) }
+                val merged = try {
+                    CredentialSaver.locked { mergeRemote(remote, password, openSession, replaceLocal && attempt == 1) }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: NoSuchElementException) {
+                    return@withContext Result.failure(Exception("لم يتم العثور على خزنة بهذا الـ Sync ID"))
+                } catch (_: Exception) {
+                    // Also covers a master password changed on another device: that vault is never overwritten.
+                    return@withContext Result.failure(Exception("فشل فك تشفير الخزينة. تأكد من كلمة المرور الرئيسية."))
                 }
+                vault = merged.vault
+                // On conflict merge again; any other push failure keeps the local vault for the next sync.
+                if (!merged.upload || pushVault(syncId, workerUrl, merged.blob, merged.ts).getOrNull() != false) break
             }
+            Result.success(vault!!)
         }
+
+    private fun mergeRemote(remote: VaultResponse, password: String, openSession: Boolean, replaceLocal: Boolean): Merged {
+        fun open(blob: String): JsonObject = JsonParser.parseString(CryptoEngine.decrypt(blob, password)).asJsonObject
+        val localBlob = storage.vaultBlob.takeUnless { replaceLocal }
+        val theirs = remote.data.takeIf { it.isNotEmpty() }?.let { open(it) }
+        val ours = localBlob?.let {
+            // An unreadable local copy is only replaced by a cloud vault that opens with this password.
+            try { open(it) } catch (e: Exception) { if (theirs == null) throw e else null }
+        }
+        val root = when {
+            ours == null -> theirs ?: throw NoSuchElementException()
+            theirs == null -> ours
+            else -> VaultMerger.merge(ours, theirs.deepCopy(), remote.ts > storage.vaultTs)
+        }
+        val upload = root != theirs
+        val blob = if (upload) CryptoEngine.encrypt(root.toString(), password) else remote.data
+        // Must exceed the server timestamp even when another device's clock is ahead.
+        val ts = if (upload) maxOf(System.currentTimeMillis(), remote.ts + 1) else remote.ts
+        check(storage.saveVault(blob, ts)) { "Encrypted vault save failed" }
+        val vault = gson.fromJson(root, Vault::class.java)
+        if (openSession || SecureStorage.activeMasterPassword == password) SecureStorage.setSession(vault, password)
+        return Merged(vault, blob, ts, upload)
     }
 }

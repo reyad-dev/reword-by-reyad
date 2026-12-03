@@ -13,8 +13,8 @@ android {
         applicationId = "com.reword.app"
         minSdk = 26 // Android 8.0 Oreo - Required for Android Autofill Framework
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.4.1"
+        versionCode = 12
+        versionName = "1.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

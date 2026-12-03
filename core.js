@@ -43,23 +43,101 @@ function setSyncStatus(s){
   el.title=labels[s]||'';
 }
 
-async function syncPush(enc){
-  if(!SYNC_ID||!WORKER_URL)return;
+// (Same function as in extension/crypto.js.)
+// Merges `remote` into `local` in place. Passwords are only removed by an explicit entry in
+// vault.deleted ("siteId" or "siteId/accountId" -> time), never because another copy lacks them.
+function mergeVaults(local, remote, preferRemote) {
+  const modified = a => a.lastModified || a.updated || 0;
+  const deleted = { ...(remote.deleted || {}) };
+  for (const [key, ts] of Object.entries(local.deleted || {})) deleted[key] = Math.max(ts, deleted[key] || 0);
+  if (!Array.isArray(local.sites)) local.sites = [];
+  for (const theirs of remote.sites || []) {
+    const ours = local.sites.find(s => s.id === theirs.id);
+    if (!ours) { local.sites.push(theirs); continue; }
+    const accounts = Array.isArray(ours.accounts) ? ours.accounts : [];
+    for (const account of theirs.accounts || []) {
+      const mine = accounts.find(a => a.id === account.id);
+      if (!mine) accounts.push(account);
+      else if (modified(account) > modified(mine) || (preferRemote && modified(account) === modified(mine))) Object.assign(mine, account);
+    }
+    if (preferRemote) Object.assign(ours, theirs);
+    ours.accounts = accounts;
+  }
+  if (Object.keys(deleted).length) {
+    local.deleted = deleted;
+    local.sites = local.sites.filter(site => {
+      site.accounts = (site.accounts || []).filter(a => {
+        const ts = Math.max(deleted[site.id] || 0, deleted[`${site.id}/${a.id}`] || 0);
+        return !ts || modified(a) > ts;
+      });
+      return !deleted[site.id] || site.accounts.length > 0;
+    });
+  }
+  return local;
+}
+
+// Records edits and deletions since the last save so other devices can merge them.
+let SAVED=null; // JSON of the vault as last saved/loaded
+function trackChanges(vault){
+  const now=Date.now(),prev=SAVED?JSON.parse(SAVED):{sites:[]};
+  const drop=key=>{vault.deleted={...vault.deleted,[key]:now};};
+  for(const site of prev.sites||[]){
+    const cur=vault.sites.find(s=>s.id===site.id);
+    if(!cur){drop(site.id);continue;}
+    for(const acc of site.accounts||[]){
+      const a=(cur.accounts||[]).find(x=>x.id===acc.id);
+      if(!a)drop(`${site.id}/${acc.id}`);
+      else if(JSON.stringify(a)!==JSON.stringify(acc))a.lastModified=now;
+    }
+  }
+  // Only new accounts: stamping old untouched ones would make a stale copy win over a newer password.
+  for(const site of vault.sites){
+    const old=new Set(((prev.sites||[]).find(s=>s.id===site.id)?.accounts||[]).map(a=>a.id));
+    for(const a of site.accounts||[])if(!old.has(a.id)&&!a.lastModified)a.lastModified=now;
+  }
+  SAVED=JSON.stringify(vault);
+}
+
+let SYNC_QUEUE=Promise.resolve();
+// Merge with the cloud copy, then upload. oldPwd: previous master password right after changing it.
+function syncVault(oldPwd){
+  return SYNC_QUEUE=SYNC_QUEUE.then(()=>runSync(VAULT,MP,oldPwd)).catch(()=>setSyncStatus('error'));
+}
+async function runSync(vault,mp,oldPwd){
+  if(!SYNC_ID||!WORKER_URL||!vault)return;
   setSyncStatus('syncing');
-  try{
+  for(let i=0;i<3;i++){
+    const cloud=await syncPull();
+    if(!cloud)break;
+    let remote=null;
+    if(cloud.data){
+      try{remote=await CV.dec(cloud.data,mp);}
+      catch{
+        if(!oldPwd)break; // master password changed on another device: never overwrite that vault
+        remote=await CV.dec(cloud.data,oldPwd);
+      }
+    }
+    const localTs=await DB.get('vault_ts')||0;
+    if(VAULT!==vault||MP!==mp)return; // locked, or a newer save is queued
+    if(remote)mergeVaults(vault,remote,cloud.ts>localTs);
+    SAVED=JSON.stringify(vault);
+    const enc=await CV.enc(vault,mp),ts=Math.max(Date.now(),(cloud.ts||0)+1);
+    if(VAULT!==vault||MP!==mp)return;
+    await DB.set('vault',enc);await DB.set('vault_ts',ts);
     const id=await CV.hashId(SYNC_ID);
-    const ts=Date.now();
     const res=await fetch(`${WORKER_URL}/vault`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,data:enc,ts})});
-    await DB.set('vault_ts',ts);
-    setSyncStatus(res.ok||res.status===409?'ok':'error');
-  }catch{setSyncStatus('error');}
+    if(res.ok){setSyncStatus('ok');return;}
+    if(res.status!==409)break;
+  }
+  setSyncStatus('error');
 }
 
 async function syncPull(){
   if(!SYNC_ID||!WORKER_URL)return null;
   try{
     const id=await CV.hashId(SYNC_ID);
-    const res=await fetch(`${WORKER_URL}/vault?id=${id}`);
+    const res=await fetch(`${WORKER_URL}/vault?id=${id}`,{cache:'no-store'});
+    if(res.status===404)return{data:null,ts:0};
     if(!res.ok)return null;
     return await res.json(); // {data, ts}
   }catch{return null;}
@@ -96,11 +174,12 @@ function saveSyncSettings(sid,wurl){
 }
 
 /* ── SAVE VAULT ── */
-async function saveVault(){
+async function saveVault(oldPwd){
+  trackChanges(VAULT);
   const enc=await CV.enc(VAULT,MP);
-  await DB.set('vault',enc);
+  await DB.set('vault',enc);await DB.set('vault_ts',Date.now());
   if(typeof updateHeaderStats==='function')updateHeaderStats();
-  syncPush(enc); // non-blocking background sync
+  syncVault(oldPwd); // non-blocking background sync
 }
 
 /* ── INIT ── */
@@ -188,7 +267,7 @@ async function doConnect(){
     const vault = await CV.dec(json.data, pass);
 
     // ✅ نجح — احفظ محلياً وافتح الخزنة
-    MP = pass; VAULT = vault;
+    MP = pass; VAULT = vault; SAVED = JSON.stringify(vault);
     await DB.set('vault', json.data);
     await DB.set('vault_ts', json.ts || Date.now());
     if(vault.meta?.hint) await DB.set('meta', {hint: vault.meta.hint, v:1});
@@ -225,7 +304,7 @@ async function doSetup(){
   const btn=document.getElementById('su-btn');btn.innerHTML='<span class="spinner"></span>';btn.disabled=true;
   try{
     saveSyncSettings(sid,wurl);
-    MP=p;VAULT={meta:{hint:h,v:1},sites:[]};
+    MP=p;SAVED=null;VAULT={meta:{hint:h,v:1},sites:[]};
     await DB.set('meta',{hint:h,v:1});await saveVault();
     showScreen('screen-main');renderList();toast('تم إنشاء الخزينة 🎉','success');
   }catch(e){err.textContent='خطأ: '+e.message;err.classList.add('show');}
@@ -238,21 +317,23 @@ async function doLogin(){
   err.classList.remove('show');if(!p){err.textContent='أدخل كلمة المرور';err.classList.add('show');return;}
   const btn=document.getElementById('ln-btn');btn.innerHTML='<span class="spinner"></span> جار الفتح...';btn.disabled=true;
   try{
-    let useEnc=await DB.get('vault');
-    // محاولة جلب النسخة الأحدث من الكلاود
+    const local=await DB.get('vault');
+    let vault=null,cloudVault=null,cloud=null;
+    // دمج نسخة الكلاود مع المحلية بدل استبدال إحداهما بالأخرى
     if(SYNC_ID&&WORKER_URL){
       btn.innerHTML='<span class="spinner"></span> جار المزامنة...';
-      const cloud=await syncPull();
-      if(cloud?.data){
-        try{
-          await CV.dec(cloud.data,p); // للتحقق فقط
-          const localTs=await DB.get('vault_ts')||0;
-          if(cloud.ts>localTs){useEnc=cloud.data;await DB.set('vault',cloud.data);await DB.set('vault_ts',cloud.ts);}
-        }catch{} // السحابة مش صحيحة - استخدم المحلي
-      }
+      cloud=await syncPull();
+      if(cloud?.data)try{cloudVault=await CV.dec(cloud.data,p);}catch{} // السحابة مش صحيحة - استخدم المحلي
     }
-    if(!useEnc)throw new Error('no_vault');
-    VAULT=await CV.dec(useEnc,p);MP=p;
+    if(!local&&!cloudVault)throw new Error('no_vault');
+    try{if(local)vault=await CV.dec(local,p);}catch(e){if(!cloudVault)throw e;}
+    const cloudJson=JSON.stringify(cloudVault);
+    if(vault&&cloudVault)mergeVaults(vault,cloudVault,cloud.ts>(await DB.get('vault_ts')||0));
+    VAULT=vault||cloudVault;MP=p;SAVED=JSON.stringify(VAULT);
+    if(cloudVault){
+      if(SAVED===cloudJson){await DB.set('vault',cloud.data);await DB.set('vault_ts',cloud.ts);}
+      else await saveVault();
+    }
     showScreen('screen-main');renderList();
     setSyncStatus(SYNC_ID?'ok':'idle');
     toast('تم فتح الخزينة ✓','success');
@@ -263,7 +344,7 @@ async function doLogin(){
   finally{btn.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>فتح الخزينة';btn.disabled=false;}
 }
 
-function doLock(){MP=null;VAULT=null;CUR_SITE=null;document.getElementById('ln-pass').value='';document.getElementById('ln-err').classList.remove('show');setSyncStatus('idle');if(typeof updateHeaderStats==='function')updateHeaderStats();showList();showScreen('screen-login');}
+function doLock(){MP=null;VAULT=null;SAVED=null;CUR_SITE=null;document.getElementById('ln-pass').value='';document.getElementById('ln-err').classList.remove('show');setSyncStatus('idle');if(typeof updateHeaderStats==='function')updateHeaderStats();showList();showScreen('screen-login');}
 
 function showReset(){
   closeModal('modal-settings');
@@ -283,9 +364,11 @@ async function doImport(input){
   const f=input.files[0];if(!f)return;
   try{
     const t=await f.text(),parsed=JSON.parse(t),enc=parsed.data||parsed;
-    VAULT=await CV.dec(enc,MP);await DB.set('vault',enc);await DB.set('vault_ts',Date.now());
+    const imported=await CV.dec(enc,MP),now=Date.now();
+    // Restored accounts must win over older copies and earlier deletions on other devices.
+    for(const site of imported.sites||[])for(const a of site.accounts||[])a.lastModified=now;
+    VAULT=imported;SAVED=null;await saveVault();
     renderList();toast('تم الاستيراد ✓','success');closeModal('modal-settings');
-    syncPush(enc);
   }catch{toast('فشل الاستيراد - تأكد من الملف وكلمة المرور','error');}
   input.value='';
 }
@@ -297,7 +380,7 @@ async function doChangePwd(){
   const np=document.getElementById('cp-new').value,nc=document.getElementById('cp-confirm').value;
   if(np.length<8){toast('8 أحرف على الأقل','error');return;}
   if(np!==nc){toast('كلمات المرور غير متطابقة','error');return;}
-  try{MP=np;await saveVault();document.getElementById('change-pwd-section').style.display='none';document.getElementById('cp-new').value='';document.getElementById('cp-confirm').value='';toast('تم تغيير كلمة المرور ✓','success');}
+  try{const old=MP;MP=np;await saveVault(old);document.getElementById('change-pwd-section').style.display='none';document.getElementById('cp-new').value='';document.getElementById('cp-confirm').value='';toast('تم تغيير كلمة المرور ✓','success');}
   catch{toast('حدث خطأ','error');}
 }
 
@@ -309,8 +392,7 @@ async function doUpdateSync(){
   saveSyncSettings(sid,wurl);document.getElementById('sync-edit-section').style.display='none';
   if(sid&&wurl){
     toast('تم تحديث إعدادات المزامنة ✓','success');
-    const enc = await DB.get('vault');
-    if(enc) await syncPush(enc);
+    await syncVault();
   }
   else toast('تم إيقاف المزامنة','info');
 }

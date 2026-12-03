@@ -11,7 +11,7 @@ const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 const cryptoHelpers = (() => {
   const ctx = { URL, crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob };
   vm.runInNewContext(source('crypto.js').replace(/^export /gm, '') +
-    '\n;Object.assign(this, { CV, cleanWorkerUrl, extractDomain, siteMatchesDomain, sameUser, hostMatches, accountMatchesCredential, accountContainsCredential });', ctx);
+    '\n;Object.assign(this, { CV, cleanWorkerUrl, extractDomain, siteMatchesDomain, sameUser, hostMatches, accountMatchesCredential, accountContainsCredential, mergeVaults });', ctx);
   return ctx;
 })();
 
@@ -30,7 +30,7 @@ test('domain matching is strict: subdomains and parents only, no substrings, sib
   assert.equal(cryptoHelpers.sameUser(' Alice@Test ', 'alice@test'), true);
 });
 
-function worker({ local = {}, session = {}, realCrypto = false } = {}) {
+function worker({ local = {}, session = {}, realCrypto = false, fetch } = {}) {
   const area = data => ({
     async get(keys) { return keys === null ? { ...data } : Object.fromEntries((typeof keys === 'string' ? [keys] : keys).map(k => [k, data[k]])); },
     async set(value) { Object.assign(data, value); },
@@ -47,12 +47,12 @@ function worker({ local = {}, session = {}, realCrypto = false } = {}) {
   };
   vm.runInNewContext(source('background.js').replace(/^import .*;$/m, ''), {
     chrome, console, structuredClone, URL, Date, Math, crypto: globalThis.crypto, TextEncoder,
-    CV: realCrypto ? cryptoHelpers.CV : { enc: async value => JSON.stringify(value), dec: async value => JSON.parse(value) },
+    CV: realCrypto ? cryptoHelpers.CV : { hashId: async id => id, enc: async value => JSON.stringify(value), dec: async value => JSON.parse(value) },
     cleanWorkerUrl: cryptoHelpers.cleanWorkerUrl, extractDomain: cryptoHelpers.extractDomain,
     // Real matching helpers from crypto.js (the same code the extension ships)
     siteMatchesDomain: cryptoHelpers.siteMatchesDomain, sameUser: cryptoHelpers.sameUser,
     hostMatches: cryptoHelpers.hostMatches, accountMatchesCredential: cryptoHelpers.accountMatchesCredential,
-    accountContainsCredential: cryptoHelpers.accountContainsCredential
+    accountContainsCredential: cryptoHelpers.accountContainsCredential, mergeVaults: cryptoHelpers.mergeVaults, AbortSignal, fetch
   });
   const sender = { tab: { id: 1 }, frameId: 0, url: 'https://example.test/signup' };
   return { local, session, sender, send: (msg, from = sender) => new Promise(resolve => listener(msg, from, resolve)) };
@@ -517,4 +517,68 @@ test('popup favicon fallback works without inline handlers and treats vault data
       assert.equal(image.nextElementSibling.style.display, 'flex');
     }
   } finally { p.dom.window.close(); }
+});
+
+// Same rules as worker/index.js: an upload must be newer than the stored vault.
+function cloudServer() {
+  const cloud = { vault: null };
+  cloud.fetch = async (url, options) => {
+    if (options?.method !== 'POST') {
+      return cloud.vault ? { ok: true, status: 200, json: async () => ({ ...cloud.vault }) } : { ok: false, status: 404 };
+    }
+    const { data, ts } = JSON.parse(options.body);
+    if (cloud.vault && ts <= cloud.vault.ts) return { ok: false, status: 409 };
+    cloud.vault = { data, ts };
+    return { ok: true, status: 200 };
+  };
+  return cloud;
+}
+const accountsOf = vault => vault.sites.flatMap(s => s.accounts.map(a => a.user));
+
+test('a saved password survives a stale upload and a server clock that is ahead', async () => {
+  const cloud = cloudServer();
+  const w = worker({ fetch: cloud.fetch });
+  await w.send({ action: 'SETUP_NEW_VAULT', password: 'm', syncId: 'test', workerUrl: 'https://sync.test' }, {});
+  const stale = cloud.vault.data;
+  cloud.vault.ts = Date.now() + 60000;
+  await w.send({ action: 'STAGE_CREDENTIAL', user: 'alice', pass: 'alice-pass' });
+  assert.equal((await w.send({ action: 'CONFIRM_PENDING_CREDENTIAL' })).success, true);
+  await w.send({ action: 'SYNC_NOW' }, {});
+  assert.deepEqual(accountsOf(JSON.parse(cloud.vault.data)), ['alice']);
+  cloud.vault = { data: stale, ts: cloud.vault.ts + 1 };
+  await w.send({ action: 'LOCK_VAULT' }, {});
+  await w.send({ action: 'UNLOCK_VAULT', password: 'm' }, {});
+  assert.deepEqual(accountsOf(await w.send({ action: 'GET_ALL_SITES' }, {})), ['alice']);
+  assert.deepEqual(accountsOf(JSON.parse(cloud.vault.data)), ['alice']);
+});
+
+test('a page clearing its username does not discard the pending save', async () => {
+  const w = worker();
+  await w.send({ action: 'SETUP_NEW_VAULT', password: 'm' }, {});
+  await w.send({ action: 'STAGE_CREDENTIAL', user: 'alice', pass: 'alice-pass' });
+  await w.send({ action: 'STAGE_USERNAME', user: '' });
+  assert.equal((await w.send({ action: 'CONFIRM_PENDING_CREDENTIAL' })).success, true);
+  assert.deepEqual(accountsOf(JSON.parse(w.local.encVault)), ['alice']);
+});
+
+test('web app saving from an old open tab keeps extension passwords; its deletions still apply', async () => {
+  const cloud = cloudServer();
+  const kv = {};
+  const ctx = { crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob, console, fetch: cloud.fetch,
+    document: { getElementById: () => null, addEventListener() {} }, window: { addEventListener() {} },
+    localStorage: {}, navigator: {}, setTimeout() {} };
+  ctx.kv = kv;
+  vm.runInNewContext(source('../core.js').replace(/^init\(\);?\s*$/m, '') + `
+    ;DB.get = async k => kv[k]; DB.set = async (k, v) => { kv[k] = v; };
+    CV.enc = async v => JSON.stringify(v); CV.dec = async v => JSON.parse(v);
+    SYNC_ID = 'test'; WORKER_URL = 'https://sync.test'; MP = 'm';
+    this.load = v => { VAULT = JSON.parse(v); SAVED = v; };
+    this.edit = async fn => { fn(VAULT); await saveVault(); await SYNC_QUEUE; };`, ctx);
+  const site = (id, user) => ({ id, name: id, url: `https://${id}.test`, accounts: [{ id: user, user, pass: user, lastModified: 5 }] });
+  ctx.load(JSON.stringify({ sites: [site('one', 'alice')] }));
+  cloud.vault = { data: JSON.stringify({ sites: [site('one', 'alice'), site('two', 'bob')] }), ts: 10 };
+  await ctx.edit(v => { v.sites[0].name = 'renamed'; });
+  assert.deepEqual(accountsOf(JSON.parse(cloud.vault.data)), ['alice', 'bob']);
+  await ctx.edit(v => { v.sites = v.sites.filter(s => s.id !== 'one'); });
+  assert.deepEqual(accountsOf(JSON.parse(cloud.vault.data)), ['bob']);
 });

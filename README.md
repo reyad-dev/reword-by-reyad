@@ -17,7 +17,7 @@
 
 **Android 1.4.1 (versionCode 11)** · [Release](https://github.com/reyad-dev/reword-by-reyad/releases/tag/v1.4.1) · [Download APK](https://github.com/reyad-dev/reword-by-reyad/releases/download/v1.4.1/ReWord-v1.4.1.apk) · [Installation and upgrade notes (Arabic)](android/artifacts/INSTALL-v1.4.0.md) · [Changelog](android/CHANGELOG.md).
 
-**Chrome extension 1.3.6** · [Download extension ZIP](https://github.com/reyad-dev/reword-by-reyad/releases/download/chrome-v1.3.6/ReWord-Chrome-1.3.6.zip) · [Release and update instructions](extension/CHANGELOG.md).
+**Chrome extension 1.3.7** · [Download extension ZIP](https://github.com/reyad-dev/reword-by-reyad/releases/download/chrome-v1.3.7/ReWord-Chrome-1.3.7.zip) · [Release and update instructions](extension/CHANGELOG.md).
 
 **تنبيهات تحديث أندرويد** متاحة من إصدار 1.4.0. يمكنك الفحص من الإعدادات ← تحديث التطبيق. [كيفية التحديث ونشر الإصدارات القادمة](android/artifacts/INSTALL-v1.4.0.md).
 

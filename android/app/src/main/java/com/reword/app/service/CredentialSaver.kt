@@ -20,6 +20,10 @@ import java.util.UUID
 internal object CredentialSaver {
     private val mutex = Mutex()
     private val syncMutex = Mutex()
+
+    /** Serializes every read-modify-write of the stored vault. */
+    suspend fun <T> locked(block: suspend () -> T): T = mutex.withLock { block() }
+
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Fields edited from the in-app account editor. */
@@ -66,46 +70,24 @@ internal object CredentialSaver {
     }
 
     /**
-     * Decrypts the newest vault, lets [block] edit the raw JSON (so fields unknown to Android survive),
-     * re-encrypts, publishes the new session vault and pushes to the cloud in the background.
+     * Decrypts the stored vault, lets [block] edit the raw JSON (so fields unknown to Android survive),
+     * re-encrypts, publishes the new session vault, then merges with the cloud in the background.
      */
     private suspend fun mutate(storage: SecureStorage, block: (JsonObject) -> Unit) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val password = requireNotNull(SecureStorage.activeMasterPassword) { "Vault locked" }
-            pullNewerRemote(storage, password)
             val root = JsonParser.parseString(CryptoEngine.decrypt(requireNotNull(storage.vaultBlob), password)).asJsonObject
             block(root)
             val blob = CryptoEngine.encrypt(root.toString(), password)
-            val ts = System.currentTimeMillis()
+            val ts = maxOf(System.currentTimeMillis(), storage.vaultTs + 1)
             check(storage.saveVault(blob, ts)) { "Encrypted vault save failed" }
             SecureStorage.setSession(Gson().fromJson(root, Vault::class.java), password)
-            val sid = storage.syncId
-            val worker = storage.workerUrl
             // Confirm the durable local save promptly, even offline. Sync can finish after the UI closes.
-            if (sid != null && worker != null) syncScope.launch {
-                syncMutex.withLock {
-                    val (latest, latestTs) = mutex.withLock { storage.vaultBlob to storage.vaultTs }
-                    if (latest != null) SyncRepository(storage).pushVault(sid, worker, latest, latestTs)
-                }
+            if (storage.isConfigured()) syncScope.launch {
+                syncMutex.withLock { SyncRepository(storage).sync(password, openSession = false) }
             }
             Unit
         }
-    }
-
-    /**
-     * Starts from the newest cloud vault so a save never overwrites edits made on other devices.
-     * Offline or failing pulls keep the local vault.
-     */
-    private suspend fun pullNewerRemote(storage: SecureStorage, password: String) {
-        val sid = storage.syncId ?: return
-        val worker = storage.workerUrl ?: return
-        try {
-            val remote = SyncRepository(storage).pullVault(sid, worker).getOrNull() ?: return
-            if (remote.data.isNotEmpty() && remote.ts > storage.vaultTs) {
-                CryptoEngine.decrypt(remote.data, password) // must open with the same master password
-                storage.saveVault(remote.data, remote.ts)
-            }
-        } catch (_: Exception) { }
     }
 
     private fun JsonObject.str(key: String): String =
@@ -159,7 +141,10 @@ internal object CredentialSaver {
         // Like the web app: the site stays (with its URL) even when its last account is removed.
         val site = root.sites().map { it.asJsonObject }.firstOrNull { it.str("id") == siteId } ?: return
         val accounts = site.accounts()
-        accounts.map { it.asJsonObject }.firstOrNull { it.str("id") == accountId }?.let { accounts.remove(it) }
+        accounts.map { it.asJsonObject }.firstOrNull { it.str("id") == accountId }?.let {
+            accounts.remove(it)
+            VaultMerger.markDeleted(root, "$siteId/$accountId")
+        }
     }
 
     /**

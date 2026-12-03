@@ -1,8 +1,8 @@
-const CACHE_NAME = 'reword-v13';
+const CACHE_NAME = 'reword-v14';
 const ASSETS = [
   './index.html',
   './style.css?v=14',
-  './core.js?v=4',
+  './core.js?v=5',
   './ui.js?v=9',
   './manifest.json',
   './repo-icon.svg?v=2'

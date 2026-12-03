@@ -115,6 +115,39 @@ export function accountContainsCredential(account, credential) {
   return [credential.user, credential.email].filter(Boolean).every(value => aliases.some(alias => sameUser(alias, value)));
 }
 
+// Same function as in core.js.
+// Merges `remote` into `local` in place. Passwords are only removed by an explicit entry in
+// vault.deleted ("siteId" or "siteId/accountId" -> time), never because another copy lacks them.
+export function mergeVaults(local, remote, preferRemote) {
+  const modified = a => a.lastModified || a.updated || 0;
+  const deleted = { ...(remote.deleted || {}) };
+  for (const [key, ts] of Object.entries(local.deleted || {})) deleted[key] = Math.max(ts, deleted[key] || 0);
+  if (!Array.isArray(local.sites)) local.sites = [];
+  for (const theirs of remote.sites || []) {
+    const ours = local.sites.find(s => s.id === theirs.id);
+    if (!ours) { local.sites.push(theirs); continue; }
+    const accounts = Array.isArray(ours.accounts) ? ours.accounts : [];
+    for (const account of theirs.accounts || []) {
+      const mine = accounts.find(a => a.id === account.id);
+      if (!mine) accounts.push(account);
+      else if (modified(account) > modified(mine) || (preferRemote && modified(account) === modified(mine))) Object.assign(mine, account);
+    }
+    if (preferRemote) Object.assign(ours, theirs);
+    ours.accounts = accounts;
+  }
+  if (Object.keys(deleted).length) {
+    local.deleted = deleted;
+    local.sites = local.sites.filter(site => {
+      site.accounts = (site.accounts || []).filter(a => {
+        const ts = Math.max(deleted[site.id] || 0, deleted[`${site.id}/${a.id}`] || 0);
+        return !ts || modified(a) > ts;
+      });
+      return !deleted[site.id] || site.accounts.length > 0;
+    });
+  }
+  return local;
+}
+
 export function extractDomain(url) {
   if (!url) return '';
   try {

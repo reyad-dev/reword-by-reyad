@@ -89,11 +89,13 @@ class MainActivity : FragmentActivity() {
                         onConnect = { sid, wurl, masterPass ->
                             isConnecting = true
                             connectError = null
+                            val previousId = storage.syncId
+                            val switched = previousId != null && previousId != sid
                             storage.syncId = sid
                             storage.workerUrl = wurl
 
                             lifecycleScope.launch {
-                                val result = syncRepository.sync(masterPass)
+                                val result = syncRepository.sync(masterPass, replaceLocal = switched)
                                 isConnecting = false
                                 if (result.isSuccess) {
                                     val vault = result.getOrThrow()
@@ -106,6 +108,8 @@ class MainActivity : FragmentActivity() {
                                     }
                                     currentScreen = Screen.VaultView
                                 } else {
+                                    // A mistyped Sync ID must not detach the saved vault from its own ID.
+                                    if (switched) storage.syncId = previousId
                                     connectError = result.exceptionOrNull()?.message ?: "فشلت المزامنة"
                                 }
                             }

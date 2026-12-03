@@ -1,5 +1,10 @@
 # Android releases
 
+## 1.4.2 (versionCode 12) - not released yet
+
+- Synchronization merges the local and cloud vaults by account instead of replacing one with the other. Saved passwords are no longer dropped when another device uploads an older vault.
+- Captured logins are stored on the phone first, then merged with the cloud vault in the background.
+
 ## 1.4.1 (versionCode 11) - 2026-11-21
 
 - On Android 9 and newer, the ReWord confirmation distinguishes a new login from a password change after the system autofill prompt. A new identity adds a separate account. A matching username or email updates the existing account's password.

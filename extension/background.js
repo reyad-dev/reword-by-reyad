@@ -1,5 +1,5 @@
 // ReWord Chrome Extension - Background Service Worker (Manifest V3)
-import { CV, cleanWorkerUrl, extractDomain, siteMatchesDomain, hostMatches, sameUser, accountMatchesCredential, accountContainsCredential } from './crypto.js';
+import { CV, cleanWorkerUrl, extractDomain, siteMatchesDomain, hostMatches, sameUser, accountMatchesCredential, accountContainsCredential, mergeVaults } from './crypto.js';
 
 let IN_MEMORY_VAULT = null;
 let IN_MEMORY_MP = null;
@@ -155,12 +155,13 @@ async function lockVault() {
   notifyAllTabs('VAULT_LOCKED');
 }
 
-// Sync Pull from Cloudflare Worker
+// Sync Pull from Cloudflare Worker. null = unreachable; { data: null } = nothing stored yet.
 async function syncPull(sid, wurl) {
   if (!sid || !wurl) return null;
   try {
     const id = await CV.hashId(sid);
-    const res = await fetch(`${wurl}/vault?id=${id}`);
+    const res = await fetch(`${wurl}/vault?id=${id}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    if (res.status === 404) return { data: null, ts: 0 };
     if (!res.ok) return null;
     return await res.json(); // { data, ts }
   } catch (err) {
@@ -169,25 +170,64 @@ async function syncPull(sid, wurl) {
   }
 }
 
-// Sync Push to Cloudflare Worker
-async function syncPush(encData, sid, wurl) {
-  if (!sid || !wurl) return false;
+// Returns the HTTP status (409 = the server has a newer vault), or 0 when unreachable.
+async function syncPush(encData, sid, wurl, ts) {
   try {
     const id = await CV.hashId(sid);
-    const ts = Date.now();
     const res = await fetch(`${wurl}/vault`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, data: encData, ts })
+      body: JSON.stringify({ id, data: encData, ts }),
+      signal: AbortSignal.timeout(10000)
     });
-    if (res.ok || res.status === 409) {
-      await chrome.storage.local.set({ vaultTs: ts });
-      return true;
-    }
+    return res.status;
   } catch (err) {
     console.error('Sync Push Error:', err);
+    return 0;
   }
-  return false;
+}
+
+/**
+ * Merges the cloud vault with the local one, stores the result and uploads it when the cloud lacks something.
+ * Must run inside saveQueue. Resolves to { success, updated, vault }; the local vault is never lost on failure.
+ */
+async function syncVault(mp) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = await chrome.storage.local.get(['encVault', 'vaultTs', 'syncId', 'workerUrl']);
+    const cloud = await syncPull(local.syncId, local.workerUrl);
+    if (!cloud) return { success: false };
+    if (cloud.data && cloud.data === local.encVault) return { success: true, updated: false };
+
+    let remote = null;
+    if (cloud.data) {
+      // Unreadable: the master password changed on another device. Never overwrite that vault.
+      try { remote = await CV.dec(cloud.data, mp); } catch { return { success: false }; }
+    }
+    let mine = null;
+    try { if (local.encVault) mine = await CV.dec(local.encVault, mp); } catch { /* old master password */ }
+    if (!mine && !remote) return { success: false };
+
+    const before = JSON.stringify(mine);
+    const vault = mine && remote ? mergeVaults(mine, remote, (cloud.ts || 0) > (local.vaultTs || 0)) : mine || remote;
+    const updated = JSON.stringify(vault) !== before;
+    if (remote && JSON.stringify(vault) === JSON.stringify(remote)) {
+      await chrome.storage.local.set({ encVault: cloud.data, vaultTs: cloud.ts });
+      return { success: true, updated, vault };
+    }
+    const enc = updated ? await CV.enc(vault, mp) : local.encVault;
+    // Must exceed the server timestamp even when another device's clock is ahead.
+    const ts = Math.max(Date.now(), (cloud.ts || 0) + 1);
+    await chrome.storage.local.set({ encVault: enc, vaultTs: ts });
+    const status = await syncPush(enc, local.syncId, local.workerUrl, ts);
+    if (status !== 409) return { success: status >= 200 && status < 300, updated, vault };
+  }
+  return { success: false };
+}
+
+/** After a local save was acknowledged: sync it and refresh the open session. */
+async function syncAfterSave(mp) {
+  const result = await syncVault(mp);
+  if (result.vault && IN_MEMORY_MP === mp) await setVault(result.vault);
 }
 
 // Notify content scripts of state changes
@@ -240,7 +280,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } });
           }
           if (msg.action === 'STAGE_USERNAME') {
-            if (typeof msg.user === 'string') {
+            // A page clearing its login form must not discard the password still waiting for "Save".
+            const keepPending = !msg.user && previous?.pass && previous.origin === origin;
+            if (typeof msg.user === 'string' && !keepPending) {
               await chrome.storage.session.set({ [key]: {
                 origin, user: msg.user.trim(), email: typeof msg.email === 'string' ? msg.email.trim() : '', expires: Date.now() + CAPTURE_TTL
               } });
@@ -292,19 +334,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const local = await chrome.storage.local.get(['encVault', 'syncId', 'workerUrl', 'vaultTs']);
           let enc = local.encVault;
           
-          // Try sync from cloud before opening if credentials available
+          // Merge with the cloud before opening; a failed sync falls back to the local vault
           if (local.syncId && local.workerUrl) {
             try {
-              const cloud = await syncPull(local.syncId, local.workerUrl);
-              if (cloud?.data) {
-                // Verify with password
-                await CV.dec(cloud.data, password);
-                const localTs = local.vaultTs || 0;
-                if ((cloud.ts || 0) >= localTs) {
-                  enc = cloud.data;
-                  await chrome.storage.local.set({ encVault: enc, vaultTs: cloud.ts });
-                }
-              }
+              await syncVault(password);
+              enc = (await chrome.storage.local.get('encVault')).encVault;
             } catch (syncErr) {
               console.warn('Cloud sync on unlock failed, using local:', syncErr);
             }
@@ -379,7 +413,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           });
 
           if (syncId && cleanUrl) {
-            await syncPush(enc, syncId, cleanUrl);
+            await syncPush(enc, syncId, cleanUrl, Date.now());
           }
 
           await setVault(newVault);
@@ -527,14 +561,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const ts = Date.now();
           await chrome.storage.local.set({ encVault: enc, vaultTs: ts });
 
-          const local = await chrome.storage.local.get(['syncId', 'workerUrl']);
-          if (local.syncId && local.workerUrl) {
-            syncPush(enc, local.syncId, local.workerUrl);
-          }
-
           await setVault(vault);
           if (sender.tab) await chrome.storage.session.remove(captureKey(sender));
           sendResponse({ success: true, siteId: site.id });
+          await syncAfterSave(session.mp);
           break;
         }
 
@@ -566,12 +596,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
           const enc = await CV.enc(vault, session.mp);
           await chrome.storage.local.set({ encVault: enc, vaultTs: Date.now() });
-          const local = await chrome.storage.local.get(['syncId', 'workerUrl']);
-          if (local.syncId && local.workerUrl) {
-            syncPush(enc, local.syncId, local.workerUrl);
-          }
           await setVault(vault);
           sendResponse({ success: true, siteId: site.id });
+          await syncAfterSave(session.mp);
           break;
         }
 
@@ -588,32 +615,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         case 'SYNC_NOW': {
           const session = await getSession();
-          const local = await chrome.storage.local.get(['syncId', 'workerUrl', 'vaultTs', 'encVault']);
+          const local = await chrome.storage.local.get(['syncId', 'workerUrl']);
           if (!local.syncId || !local.workerUrl) {
             sendResponse({ success: false, error: 'no_sync_settings' });
             return;
           }
 
-          const cloud = await syncPull(local.syncId, local.workerUrl);
-          let updated = false;
-
-          if (cloud?.data && session.isUnlocked && session.mp) {
-            try {
-              const cloudVault = await CV.dec(cloud.data, session.mp);
-              const localTs = local.vaultTs || 0;
-              if ((cloud.ts || 0) > localTs) {
-                await setVault(cloudVault);
-                await chrome.storage.local.set({ encVault: cloud.data, vaultTs: cloud.ts });
-                updated = true;
-              } else if (localTs > (cloud.ts || 0) && local.encVault) {
-                await syncPush(local.encVault, local.syncId, local.workerUrl);
-              }
-            } catch (e) {
-              console.warn('Sync decode error:', e);
-            }
-          }
-
-          sendResponse({ success: true, updated });
+          if (!session.isUnlocked) { sendResponse({ success: false, error: 'vault_locked' }); return; }
+          const { success, updated, vault } = await syncVault(session.mp);
+          if (vault) await setVault(vault);
+          sendResponse({ success, updated: Boolean(updated) });
           break;
         }
 
