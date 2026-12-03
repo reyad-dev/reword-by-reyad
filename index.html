@@ -24,7 +24,7 @@
 <title>ReWord by Reyad | مدير كلمات مرور مشفر وملء تلقائي لأندرويد وكروم</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="./icon.png">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -95,7 +95,7 @@ function cleanWorkerUrl(url) {
       <h2>إنشاء خزينتك</h2>
       <p class="auth-desc">اختر كلمة مرور رئيسية قوية — لا يمكن استعادتها إذا نسيتها</p>
       <div class="form-group">
-        <label>كلمة المرور الرئيسية</label>
+        <label for="su-pass">كلمة المرور الرئيسية</label>
         <div class="input-wrap">
           <input type="password" id="su-pass" placeholder="أدخل كلمة مرور قوية" autocomplete="new-password" oninput="checkStrength(this.value)">
           <button class="eye-btn" onclick="toggleEye('su-pass',this)" type="button"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
@@ -104,21 +104,21 @@ function cleanWorkerUrl(url) {
         <div class="strength-text" id="s-text"></div>
       </div>
       <div class="form-group">
-        <label>تأكيد كلمة المرور</label>
+        <label for="su-confirm">تأكيد كلمة المرور</label>
         <div class="input-wrap">
           <input type="password" id="su-confirm" placeholder="أعد إدخال كلمة المرور" autocomplete="new-password">
           <button class="eye-btn" onclick="toggleEye('su-confirm',this)" type="button"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
         </div>
       </div>
       <div class="form-group">
-        <label>تلميح <span class="opt">(اختياري)</span></label>
+        <label for="su-hint">تلميح <span class="opt">(اختياري)</span></label>
         <input class="field" type="text" id="su-hint" placeholder="تلميح لمساعدتك على التذكر">
       </div>
       <!-- SYNC SETTINGS -->
       <div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px;margin-bottom:4px;background:rgba(124,58,237,0.05)">
         <div style="font-size:13px;font-weight:700;color:var(--accent);margin-bottom:12px">☁️ إعدادات المزامنة <span style="font-weight:400;color:var(--text3);font-size:11px">(اختياري - للمزامنة بين الأجهزة)</span></div>
-        <div class="form-group" style="margin-bottom:12px"><label>Sync ID <span class="opt">(اسم أو عبارة تتذكرها)</span></label><input class="field" type="text" id="su-sid" placeholder="مثال: ahmed-passwords-2026" autocomplete="off"></div>
-        <div class="form-group" style="margin-bottom:0"><label>Worker URL <span class="opt">(من Cloudflare)</span></label><input class="field" type="url" id="su-wurl" placeholder="https://reword-sync.xxxx.workers.dev" onblur="this.value = cleanWorkerUrl(this.value)"></div>
+        <div class="form-group" style="margin-bottom:12px"><label for="su-sid">Sync ID <span class="opt">(اسم أو عبارة تتذكرها)</span></label><input class="field" type="text" id="su-sid" placeholder="مثال: ahmed-passwords-2026" autocomplete="off"></div>
+        <div class="form-group" style="margin-bottom:0"><label for="su-wurl">Worker URL <span class="opt">(من Cloudflare)</span></label><input class="field" type="url" id="su-wurl" placeholder="https://reword-sync.xxxx.workers.dev" onblur="this.value = cleanWorkerUrl(this.value)"></div>
       </div>
       <p class="error-msg" id="su-err"></p>
       <button class="btn btn-primary btn-full" id="su-btn" onclick="doSetup()">
@@ -137,7 +137,7 @@ function cleanWorkerUrl(url) {
       <h2>مرحباً بعودتك</h2>
       <p class="auth-desc" id="login-hint">أدخل كلمة المرور الرئيسية لفتح خزينتك</p>
       <div class="form-group">
-        <label>كلمة المرور الرئيسية</label>
+        <label for="ln-pass">كلمة المرور الرئيسية</label>
         <div class="input-wrap">
           <input type="password" id="ln-pass" placeholder="كلمة المرور الرئيسية" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
           <button class="eye-btn" onclick="toggleEye('ln-pass',this)" type="button"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
@@ -163,15 +163,15 @@ function cleanWorkerUrl(url) {
       <h2>ربط خزنة موجودة</h2>
       <p class="auth-desc">أدخل بيانات المزامنة وكلمة المرور لجلب خزنتك من السحابة</p>
       <div class="form-group">
-        <label>Sync ID</label>
+        <label for="cn-sid">Sync ID</label>
         <input class="field" type="text" id="cn-sid" placeholder="مثال: ahmed-passwords-2026" autocomplete="off">
       </div>
       <div class="form-group">
-        <label>Worker URL</label>
+        <label for="cn-wurl">Worker URL</label>
         <input class="field" type="url" id="cn-wurl" placeholder="https://reword-sync.xxxx.workers.dev" onblur="this.value = cleanWorkerUrl(this.value)">
       </div>
       <div class="form-group">
-        <label>كلمة المرور الرئيسية</label>
+        <label for="cn-pass">كلمة المرور الرئيسية</label>
         <div class="input-wrap">
           <input type="password" id="cn-pass" placeholder="كلمة المرور الرئيسية" autocomplete="current-password" onkeydown="if(event.key==='Enter')doConnect()">
           <button class="eye-btn" onclick="toggleEye('cn-pass',this)" type="button"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
@@ -258,13 +258,27 @@ function cleanWorkerUrl(url) {
   <div class="modal">
     <div class="modal-handle"></div>
     <div class="modal-title"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg><span id="modal-site-title">إضافة موقع</span></div>
-    <div class="form-group"><label>اسم الموقع *</label><input class="field" type="text" id="site-name" placeholder="مثال: Google"></div>
-    <div class="form-group"><label>رابط الموقع <span class="opt">(اختياري)</span></label><input class="field" type="url" id="site-url" placeholder="https://google.com"></div>
-    <div class="form-group"><label>الأوسمة / التاجات <span class="opt">(مفصولة بفواصل)</span></label><input class="field" type="text" id="site-tags" placeholder="اكتب تصنيفاً جديداً أو اختر من الموجود" oninput="renderSiteTagPicker()"><div id="site-tags-picker" class="tag-picker"></div></div>
+    <div class="form-group"><label for="site-name">اسم الموقع *</label><input class="field" type="text" id="site-name" placeholder="مثال: Google"></div>
+    <div class="form-group"><label for="site-url">رابط الموقع *</label><input class="field" type="url" id="site-url" placeholder="https://google.com"></div>
+    <div class="form-group"><label for="site-tags">الأوسمة / التاجات <span class="opt">(مفصولة بفواصل)</span></label><input class="field" type="text" id="site-tags" placeholder="اكتب تصنيفاً جديداً أو اختر من الموجود" oninput="renderSiteTagPicker()"><div id="site-tags-picker" class="tag-picker"></div></div>
     <p class="error-msg" id="site-err"></p>
     <div style="display:flex;gap:10px;margin-top:16px">
       <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-site')">إلغاء</button>
       <button class="btn btn-primary" style="flex:2" id="site-save-btn" onclick="saveSite()">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: Tag selected websites -->
+<div class="modal-overlay" id="modal-batch-tag">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title"><span>إضافة وسم للمواقع المحددة</span></div>
+    <div class="form-group"><label for="batch-tags">الأوسمة / التاجات <span class="opt">(مفصولة بفواصل)</span></label><input class="field" type="text" id="batch-tags" autocomplete="off" placeholder="اختر من الموجود أو اكتب وسماً جديداً" oninput="renderSiteTagPicker('batch-tags')" onkeydown="if(event.key==='Enter')saveBatchTags()"><div id="batch-tags-picker" class="tag-picker"></div></div>
+    <p class="error-msg" id="batch-tags-err"></p>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-batch-tag')">إلغاء</button>
+      <button class="btn btn-primary" style="flex:2" onclick="saveBatchTags()">حفظ</button>
     </div>
   </div>
 </div>
@@ -274,16 +288,16 @@ function cleanWorkerUrl(url) {
   <div class="modal">
     <div class="modal-handle"></div>
     <div class="modal-title"><svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg><span id="modal-acc-title">إضافة حساب</span></div>
-    <div class="form-group"><label>اسم المستخدم / البريد *</label><input class="field" type="text" id="acc-user" placeholder="user@example.com" autocomplete="off"></div>
+    <div class="form-group"><label for="acc-user">اسم المستخدم / البريد *</label><input class="field" type="text" id="acc-user" placeholder="user@example.com" autocomplete="off"></div>
     <div class="form-group">
-      <label>كلمة المرور *</label>
+      <label for="acc-pass">كلمة المرور *</label>
       <div class="input-wrap">
         <input type="password" id="acc-pass" placeholder="كلمة المرور" autocomplete="new-password">
         <button class="eye-btn" onclick="toggleEye('acc-pass',this)" type="button"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
       </div>
       <button class="btn btn-ghost" style="margin-top:6px;padding:6px 0;font-size:12px" onclick="openGenPass()" type="button">⚡ توليد كلمة مرور قوية</button>
     </div>
-    <div class="form-group"><label>ملاحظات <span class="opt">(اختياري)</span></label><textarea class="field" id="acc-notes" placeholder="أي ملاحظات..." rows="2"></textarea></div>
+    <div class="form-group"><label for="acc-notes">ملاحظات <span class="opt">(اختياري)</span></label><textarea class="field" id="acc-notes" placeholder="أي ملاحظات..." rows="2"></textarea></div>
     <p class="error-msg" id="acc-err"></p>
     <div style="display:flex;gap:10px;margin-top:16px">
       <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-acc')">إلغاء</button>
@@ -383,17 +397,17 @@ function cleanWorkerUrl(url) {
       سيتم دمج حسابات وروابط الموقع المحدد مع موقع آخر.
     </p>
     <div class="form-group">
-      <label>الموقع الحالي (المصدر)</label>
+      <label for="merge-src-name">الموقع الحالي (المصدر)</label>
       <input class="field" type="text" id="merge-src-name" readonly style="opacity: 0.7; cursor: not-allowed;">
     </div>
     <div class="form-group">
-      <label>اختر الموقع المستهدف للدمج فيه *</label>
+      <label for="merge-tgt-select">اختر الموقع المستهدف للدمج فيه *</label>
       <select class="field" id="merge-tgt-select" style="width: 100%; background: var(--bg-card); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px;">
         <!-- سيتم ملؤه ديناميكياً -->
       </select>
     </div>
     <div class="form-group">
-      <label>الاسم بعد الدمج</label>
+      <label for="merge-new-name">الاسم بعد الدمج</label>
       <input class="field" type="text" id="merge-new-name" placeholder="أدخل اسم الموقع الجديد">
     </div>
     <div id="merge-preview" style="background: rgba(124,58,237,0.05); border: 1px solid rgba(124,58,237,0.15); border-radius: var(--radius-sm); padding: 12px; font-size: 12px; display: none; margin-bottom: 12px; text-align: right;">
@@ -415,7 +429,7 @@ function cleanWorkerUrl(url) {
 <div id="toast-container"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="core.js?v=5"></script>
-<script src="ui.js?v=9"></script>
+<script src="core.js?v=6"></script>
+<script src="ui.js?v=10"></script>
 </body>
 </html>

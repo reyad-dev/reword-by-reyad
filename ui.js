@@ -19,7 +19,8 @@ function initView() { setView(currentView); }
 
 /* ── HELPERS ── */
 function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-function escAttr(s) { return String(s).replace(/'/g, '&#39;').replace(/"/g, '&quot;'); }
+// A value as a JavaScript string argument inside an inline handler attribute: onclick="f(${jsArg(x)})"
+function jsArg(s) { return escHtml(JSON.stringify(String(s))); }
 function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); document.getElementById(id).classList.add('active'); }
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
@@ -103,7 +104,7 @@ function renderTagsBar() {
 
   tagsSet.forEach(tag => {
     html += `
-      <button class="tag-pill ${currentFilter.toLowerCase() === tag.toLowerCase() ? 'active' : ''}" onclick="setTagFilter('${escAttr(tag)}')">${escHtml(tag)}</button>
+      <button class="tag-pill ${currentFilter.toLowerCase() === tag.toLowerCase() ? 'active' : ''}" onclick="setTagFilter(${jsArg(tag)})">${escHtml(tag)}</button>
     `;
   });
 
@@ -152,6 +153,18 @@ function updateHeaderStats() {
   el.textContent = `${s} موقع • ${a} حساب`;
 }
 
+// Host to request an icon for. Apps, IPs and local names have no public icon, so they are skipped.
+function faviconHost(url) {
+  for (const part of String(url || '').split(/[,;\s]+/).filter(Boolean)) {
+    try {
+      const u = new URL(part.includes('://') ? part : 'https://' + part);
+      if (/^https?:$/.test(u.protocol) && /\.[a-z][a-z0-9-]*$/i.test(u.hostname) &&
+          !/\.(test|local|localhost|internal|lan|invalid|example)$/i.test(u.hostname)) return u.hostname;
+    } catch { /* not a URL */ }
+  }
+  return '';
+}
+
 function renderList(sites) {
   updateHeaderStats();
   if (!sites) {
@@ -163,10 +176,10 @@ function renderList(sites) {
   const el = document.getElementById('list-view');
   if (!sorted.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg></div><div class="empty-title">لا توجد كلمات مرور بعد</div><div class="empty-desc">اضغط + لإضافة موقع جديد</div></div>`; initView(); return; }
   el.innerHTML = sorted.map(site => {
-    const firstUrl = site.url ? site.url.split(/[,;\s]+/)[0].trim() : '';
-    const fav = firstUrl ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(firstUrl)}&sz=64` : '';
-    const ic = fav ? `<img src="${fav}" onerror="this.parentNode.innerHTML='<span style=font-size:20px>${escHtml(site.name.charAt(0).toUpperCase())}</span>'" alt="">` : `<span style="font-size:20px">${escHtml(site.name.charAt(0).toUpperCase())}</span>`;
-    
+    const host = faviconHost(site.url);
+    const letter = escHtml((Array.from(site.name)[0] || '').toUpperCase());
+    const ic = host ? `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64" loading="lazy" alt="${letter}" onerror="this.replaceWith(this.alt)">` : letter;
+
     const tagsHtml = site.tags ? `
       <div class="card-tags">
         ${site.tags.split(',').map(t => t.trim()).filter(Boolean).map(t => `<span class="card-tag">${escHtml(t)}</span>`).join('')}
@@ -176,7 +189,7 @@ function renderList(sites) {
     const isChecked = selectedSiteIds.includes(site.id) ? 'checked' : '';
 
     return `<div class="site-card" onclick="showDetail('${site.id}')">
-      <input type="checkbox" class="site-select-checkbox" onclick="event.stopPropagation();" onchange="onSiteSelectChange(this, '${site.id}')" ${isChecked} />
+      <label class="site-select" onclick="event.stopPropagation()"><input type="checkbox" name="site-select" class="site-select-checkbox" aria-label="تحديد ${escHtml(site.name)}" onchange="onSiteSelectChange(this, '${site.id}')" ${isChecked}></label>
       <div class="site-favicon">${ic}</div>
       <div class="site-info">
         <div class="site-name">${escHtml(site.name)}</div>
@@ -214,11 +227,12 @@ function renderDetailHeaderUrls(name, url) {
   }
   const urls = url.split(/[,;\s]+/).map(u => u.trim()).filter(Boolean);
   urlEl.innerHTML = urls.map(u => {
+    if (u.startsWith('androidapp://')) return escHtml(u); // saved from an Android app: not a web link
     let fullUrl = u;
     if (!u.startsWith('http://') && !u.startsWith('https://')) {
       fullUrl = 'https://' + u;
     }
-    return `<a href="${escAttr(fullUrl)}" target="_blank" rel="noopener" class="detail-url-link" onclick="event.stopPropagation();">${escHtml(u)}</a>`;
+    return `<a href="${escHtml(fullUrl)}" target="_blank" rel="noopener" class="detail-url-link" onclick="event.stopPropagation();">${escHtml(u)}</a>`;
   }).join(' • ');
 }
 
@@ -229,7 +243,7 @@ function renderDetail() {
     <button class="btn btn-danger" style="flex:1;font-size:12px" onclick="deleteSite('${CUR_SITE.id}')">🗑️ حذف الموقع</button>
   </div>`;
   if (!CUR_SITE.accounts.length) { el.innerHTML = hdr + `<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></div><div class="empty-title">لا توجد حسابات</div><div class="empty-desc">اضغط + لإضافة حساب</div></div>`; return; }
-  el.innerHTML = hdr + CUR_SITE.accounts.map(a => `<div class="acc-card"><div class="acc-username clickable-username" onclick="copyText('${escAttr(a.user)}')" title="اضغط لنسخ اسم المستخدم / البريد"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>${escHtml(a.user)}</div><div class="acc-password-row"><div class="acc-password" id="pw-${a.id}">••••••••••••</div><button class="acc-btn" onclick="togglePw('${a.id}','${escAttr(a.pass)}')"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button></div>${a.notes ? `<div style="font-size:12px;color:var(--text3);margin-top:6px">${escHtml(a.notes)}</div>` : ''}<div class="acc-actions"><button class="acc-btn copy" onclick="copyText('${escAttr(a.pass)}')"><svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>نسخ كلمة المرور</button><button class="acc-btn copy" onclick="copyText('${escAttr(a.user)}')"><svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>نسخ المستخدم</button><button class="acc-btn edit" onclick="openEditAcc('${a.id}')"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>تعديل</button><button class="acc-btn del" onclick="deleteAcc('${a.id}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>حذف</button></div></div>`).join('');
+  el.innerHTML = hdr + CUR_SITE.accounts.map(a => `<div class="acc-card"><div class="acc-username clickable-username" onclick="copyText(${jsArg(a.user)})" title="اضغط لنسخ اسم المستخدم / البريد"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>${escHtml(a.user)}</div><div class="acc-password-row"><div class="acc-password" id="pw-${a.id}">••••••••••••</div><button class="acc-btn" onclick="togglePw('${a.id}',${jsArg(a.pass)})"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button></div>${a.notes ? `<div style="font-size:12px;color:var(--text3);margin-top:6px">${escHtml(a.notes)}</div>` : ''}<div class="acc-actions"><button class="acc-btn copy" onclick="copyText(${jsArg(a.pass)})"><svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>نسخ كلمة المرور</button><button class="acc-btn copy" onclick="copyText(${jsArg(a.user)})"><svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>نسخ المستخدم</button><button class="acc-btn edit" onclick="openEditAcc('${a.id}')"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>تعديل</button><button class="acc-btn del" onclick="deleteAcc('${a.id}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>حذف</button></div></div>`).join('');
 }
 
 /* ── SITE CRUD ── */
@@ -237,9 +251,9 @@ function renderDetail() {
 function siteTagList(value) {
   return String(value || '').split(',').map(t => t.trim()).filter(Boolean);
 }
-function renderSiteTagPicker() {
-  const input = document.getElementById('site-tags');
-  const box = document.getElementById('site-tags-picker');
+function renderSiteTagPicker(inputId = 'site-tags') {
+  const input = document.getElementById(inputId);
+  const box = document.getElementById(inputId + '-picker');
   if (!input || !box) return;
   const chosen = siteTagList(input.value).map(t => t.toLowerCase());
   const all = new Map();
@@ -255,7 +269,7 @@ function renderSiteTagPicker() {
       const i = list.findIndex(t => t.toLowerCase() === tag.toLowerCase());
       if (i >= 0) list.splice(i, 1); else list.push(tag);
       input.value = list.join(', ');
-      renderSiteTagPicker();
+      renderSiteTagPicker(inputId);
     };
     box.appendChild(chip);
   });
@@ -287,6 +301,8 @@ async function saveSite() {
         tags = document.getElementById('site-tags') ? document.getElementById('site-tags').value.trim() : '';
   const err = document.getElementById('site-err');
   if (!name) { err.textContent = 'اسم الموقع مطلوب'; err.classList.add('show'); return; }
+  // Older entries saved without a link can still be renamed or tagged.
+  if (!url && (!EDIT_SITE || EDIT_SITE.url)) { err.textContent = 'رابط الموقع مطلوب'; err.classList.add('show'); return; }
   
   if (EDIT_SITE) {
     EDIT_SITE.name = name;
@@ -314,7 +330,7 @@ async function saveSite() {
   toast('تم التحديث', 'success');
   EDIT_SITE = null;
 }
-async function deleteSite(id) { if (!confirm('حذف هذا الموقع وكل حساباته؟')) return; VAULT.sites = VAULT.sites.filter(s => s.id !== id); await saveVault(); renderList(); showList(); toast('تم الحذف', 'info'); }
+async function deleteSite(id) { if (!confirm('حذف هذا الموقع وكل حساباته؟')) return; VAULT.sites = VAULT.sites.filter(s => s.id !== id); selectedSiteIds = selectedSiteIds.filter(x => x !== id); updateBatchBar(); await saveVault(); renderList(); showList(); toast('تم الحذف', 'info'); }
 
 /* ── SITE MERGE (PWA) ── */
 let currentMergeSourceId = null;
@@ -419,8 +435,8 @@ async function saveMerge() {
 
     // 2. Combine Tags
     const getUniqueTags = (t1, t2) => {
-      const arr1 = t1 ? t1.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
-      const arr2 = t2 ? t2.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
+      const arr1 = siteTagList(t1);
+      const arr2 = siteTagList(t2);
       return [...new Set([...arr1, ...arr2])].join(', ');
     };
     target.tags = getUniqueTags(source.tags, target.tags);
@@ -537,28 +553,26 @@ async function deleteBatchSites() {
   toast('تم حذف المواقع المحددة بنجاح', 'success');
 }
 
-async function openBatchTag() {
+function openBatchTag() {
   if (!selectedSiteIds.length) return;
-  const tag = prompt("أدخل اسم الوسم (الجروب) لتعيينه للمواقع المحددة:");
-  if (tag === null) return; // cancelled
-  const trimmedTag = tag.trim();
-  if (!trimmedTag) {
-    toast('الوسم لا يمكن أن يكون فارغاً', 'error');
-    return;
-  }
+  document.getElementById('batch-tags').value = '';
+  document.getElementById('batch-tags-err').classList.remove('show');
+  renderSiteTagPicker('batch-tags');
+  openModal('modal-batch-tag');
+}
 
-  // Add the tag to all selected sites
-  selectedSiteIds.forEach(id => {
-    const site = VAULT.sites.find(s => s.id === id);
-    if (site) {
-      const existingTags = site.tags ? site.tags.split(',').map(t => t.trim()).filter(Boolean) : [];
-      if (!existingTags.map(t => t.toLowerCase()).includes(trimmedTag.toLowerCase())) {
-        existingTags.push(trimmedTag);
-        site.tags = existingTags.join(', ');
-      }
-    }
+async function saveBatchTags() {
+  const added = siteTagList(document.getElementById('batch-tags').value);
+  const err = document.getElementById('batch-tags-err');
+  if (!added.length) { err.textContent = 'اختر وسماً أو اكتب وسماً جديداً'; err.classList.add('show'); return; }
+
+  VAULT.sites.filter(s => selectedSiteIds.includes(s.id)).forEach(site => {
+    const tags = siteTagList(site.tags);
+    added.forEach(tag => { if (!tags.some(t => t.toLowerCase() === tag.toLowerCase())) tags.push(tag); });
+    site.tags = tags.join(', ');
   });
 
+  closeModal('modal-batch-tag');
   await saveVault();
   cancelBatchSelection();
   renderList();
@@ -628,8 +642,8 @@ function startBatchMerge() {
       
       // 2. Combine Tags
       const getUniqueTags = (t1, t2) => {
-        const arr1 = t1 ? t1.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
-        const arr2 = t2 ? t2.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
+        const arr1 = siteTagList(t1);
+        const arr2 = siteTagList(t2);
         return [...new Set([...arr1, ...arr2])].join(', ');
       };
 

@@ -639,10 +639,10 @@ textarea.field:focus {
   position: relative;
 }
 
-#list-view.view-grid .site-card .site-select-checkbox {
+#list-view.view-grid .site-card .site-select {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 0;
+  right: 0;
   margin: 0;
 }
 
@@ -817,6 +817,7 @@ textarea.field:focus {
   opacity: 0;
   transition: opacity 0.2s ease;
   border-radius: inherit;
+  pointer-events: none; /* must not cover the select checkbox */
 }
 
 .site-card:hover {
@@ -1598,13 +1599,23 @@ textarea.field:focus {
   gap: 6px;
 }
 
+/* Tap area around the checkbox, so a near miss selects instead of opening the site */
+.site-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  margin: -10px -12px -10px -8px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
 .site-select-checkbox {
   width: 18px;
   height: 18px;
   accent-color: var(--accent);
   cursor: pointer;
-  margin-left: 8px;
-  /* RTL spacing */
 }
 
 @media(min-width: 1000px) {

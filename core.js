@@ -344,7 +344,7 @@ async function doLogin(){
   finally{btn.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>فتح الخزينة';btn.disabled=false;}
 }
 
-function doLock(){MP=null;VAULT=null;SAVED=null;CUR_SITE=null;document.getElementById('ln-pass').value='';document.getElementById('ln-err').classList.remove('show');setSyncStatus('idle');if(typeof updateHeaderStats==='function')updateHeaderStats();showList();showScreen('screen-login');}
+function doLock(){MP=null;VAULT=null;SAVED=null;CUR_SITE=null;document.getElementById('ln-pass').value='';document.getElementById('ln-err').classList.remove('show');setSyncStatus('idle');if(typeof updateHeaderStats==='function')updateHeaderStats();showList();cancelBatchSelection();document.getElementById('list-view').innerHTML='';document.getElementById('detail-content').innerHTML='';showScreen('screen-login');}
 
 function showReset(){
   closeModal('modal-settings');
