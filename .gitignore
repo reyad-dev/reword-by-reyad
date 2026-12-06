@@ -12,7 +12,6 @@ Thumbs.db
 
 # Lock files
 *.lock
-*.owl.lock
 
 # Logs
 *.log
